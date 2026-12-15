@@ -53,6 +53,13 @@ saying a change works.
 - `src/lib/validate.js` interprets rule kinds; *which* rules apply lives in the schema.
 - `src/components/Field.jsx` is the only file that knows concrete field types — adding
   a new **type** is the one change a new schema can force here.
+- **Teacher wording lives in `src/copy/<room>.js`**, not in the vendored schema (which a
+  sync overwrites). `src/lib/teacherCopy.js` lays it over the schema when a room is picked:
+  labels, help, `techName` (shown in brackets), intros, the Start here page, interface-text
+  screen names and validation messages. Presentation only — never names, types or rules.
+- `src/lib/original.js` compares a project with the room's template (changed dots, reset);
+  `src/lib/drafts.js` is autosave (IndexedDB); `src/lib/preview.js` + `public/preview-sw.js`
+  serve the standalone engine and the current content under `./preview/` from Cache Storage.
 - `src/lib/escappRoom.js` builds a full Escapp escape room (`escape-room.json` plus the
   app as a `webapp` asset). Field shapes there were taken from a real Escapp export,
   not inferred — do not "tidy" them without checking one.

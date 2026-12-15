@@ -13,6 +13,25 @@ import BusyOverlay from './components/BusyOverlay.jsx';
 import { EndgameLogo, EuCofunded, LiveRoomLink } from './components/Brand.jsx';
 import EscappPanel from './components/EscappPanel.jsx';
 import PlatformGuide from './components/PlatformGuide.jsx';
+import { applyCopy } from './lib/teacherCopy.js';
+import { isChanged, originalRowFinder, originalText } from './lib/original.js';
+import { saveDraft, loadDraft, discardDraft, whenSaved } from './lib/drafts.js';
+import { openPreview, updatePreviewContent, previewProblem } from './lib/preview.js';
+
+/** Language codes are what the schema stores; people read the names. */
+const LANGUAGE_NAMES = { en: 'English', es: 'Spanish', fi: 'Finnish', sr: 'Serbian' };
+const languageName = (code) => LANGUAGE_NAMES[code] ?? code;
+
+/** The "how this works" box at the top of a sidebar page, when the room has one. */
+function Intro({ itemKey }) {
+  const text = schema.teacherCopy?.intros?.[itemKey];
+  if (!text) return null;
+  return (
+    <div className="intro">
+      {text.split('\n\n').map((para, i) => <p key={i}>{para}</p>)}
+    </div>
+  );
+}
 
 /**
  * The two exports are different things for different places — one is a site you
@@ -62,7 +81,88 @@ export default function App() {
     put: (name, blob) => setProject((p) => ({ ...p, media: { ...p.media, [name]: blob } })),
   }), [project]);
 
-  const open = (p) => { setProject(p); setLang(p.manifest.languages?.[0] ?? 'en'); setSelected('panel:manifest'); };
+  /* The room this project started from, for the "changed" dots and the
+     reset buttons. Only a project that began as the original room has one:
+     against a blank room, everything would count as changed. */
+  const [original, setOriginal] = useState(null);
+  /* A row to scroll to after a click in the validation list. */
+  const [jump, setJump] = useState(null);
+
+  /* Autosave. The project as it was opened is not saved again — only a real
+     edit replaces the stored draft, so opening a room by mistake never
+     overwrites yesterday's work. */
+  const openedAs = React.useRef(null);
+  const [saveState, setSaveState] = useState(null); // null | 'saving' | 'saved' | 'off'
+  const [previewing, setPreviewing] = useState(false);
+
+  React.useEffect(() => {
+    if (!project || !room || project === openedAs.current) return;
+    setSaveState('saving');
+    const id = setTimeout(async () => {
+      try { await saveDraft(room.id, project); setSaveState('saved'); }
+      catch { setSaveState('off'); }
+      // A preview tab that is already open shows these edits on its next reload.
+      if (previewing) updatePreviewContent(project).catch(() => {});
+    }, 700);
+    return () => clearTimeout(id);
+  }, [project, room, previewing]);
+
+  const startPreview = async () => {
+    const problem = previewProblem();
+    if (problem) { alert(problem); return; }
+    // Opened now, during the click, or the browser blocks it as a pop-up.
+    const win = window.open('', '_blank');
+    if (!win) { alert('Your browser blocked the preview tab. Allow pop-ups for this page and try again.'); return; }
+    win.document.title = 'Preparing the preview…';
+    win.document.body.style.cssText = 'font:16px system-ui;background:#1a112d;color:#e8e3f5;display:grid;place-items:center;height:100vh;margin:0';
+    win.document.body.textContent = 'Preparing the preview…';
+    try {
+      await openPreview(project, win, (stage) => { win.document.body.textContent = stage; });
+      setPreviewing(true);
+    } catch (e) {
+      win.close();
+      alert(`The preview could not start. This copy of the editor may not have the game files, or this browser may not allow it. You can still export the room and open that instead.\n\n(${e.message})`);
+    }
+  };
+
+  const open = (p, startedFrom = null) => {
+    openedAs.current = p;
+    setSaveState(null);
+    setProject(p);
+    setOriginal(startedFrom);
+    setLang(p.manifest.languages?.[0] ?? 'en');
+    setSelected(schema.teacherCopy?.startHere ? 'panel:start' : 'panel:manifest');
+  };
+
+  /** Open the page a validation issue points at, then scroll to its entry. */
+  const goTo = (target) => {
+    if (!target) return;
+    if (target.panel) { setSelected(`panel:${target.panel}`); setJump({ row: null, n: Date.now() }); return; }
+    const all = (schema.navigation ?? []).flatMap((g) => g.items);
+    const it = all.find((i) => i.file === target.file
+      && (target.subtree ? i.subtree === target.subtree : !i.subtree)
+      && (target.group == null || String(i.group) === String(target.group)));
+    if (!it) return;
+    setSelected(keyOf(it));
+    if (target.lang) setLang(target.lang);
+    setJump({ row: target.row, n: Date.now() });
+  };
+
+  React.useEffect(() => {
+    if (!jump) return;
+    // After the page has rendered: the entry, or the top of the page.
+    const id = setTimeout(() => {
+      const el = jump.row != null ? document.getElementById(`entry-${jump.row}`) : document.querySelector('.panel');
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (jump.row != null) {
+        el.classList.remove('flash');
+        void el.offsetWidth;
+        el.classList.add('flash');
+      }
+    }, 60);
+    return () => clearTimeout(id);
+  }, [jump]);
 
   const doExport = async () => {
     setIssues(null);
@@ -79,10 +179,11 @@ export default function App() {
 
   /** Back to the room picker. The project is only in memory, so confirm first. */
   const leaveRoom = () => {
-    if (project && !window.confirm(
-      'Go back to the room list?\n\nThis room is only open in your browser — anything you have not saved as a project file will be lost.'
+    if (project && saveState === 'off' && !window.confirm(
+      'Go back to the room list?\n\nThis browser is not saving your work automatically, so anything you have not saved with Save project will be lost.'
     )) return;
     setProject(null);
+    setOriginal(null);
     setIssues(null);
     setRoom(null);
   };
@@ -98,7 +199,7 @@ export default function App() {
         onPick={async (r) => {
           setBusy(`Loading ${r.name}…`);
           try {
-            setActiveSchema(r.id, await loadSchema(r.id));
+            setActiveSchema(r.id, applyCopy(r.id, await loadSchema(r.id)));
             setRoom(r);
           } catch (e) {
             alert(e.message);
@@ -131,15 +232,29 @@ export default function App() {
         }}
         room={room}
         onBack={leaveRoom}
+        onContinue={async (draft) => {
+          setBusy('Opening your draft…');
+          try {
+            const p = draft.project;
+            open(p, p._meta?.from === 'template' && hasTemplate() ? await loadTemplate() : null);
+          } catch (e) { alert(e.message); }
+          finally { setBusy(null); }
+        }}
         onTemplate={async () => {
           setBusy(`Loading ${room.name}…`);
-          try { open(await loadTemplate()); }
+          try {
+            const t = await loadTemplate();
+            open(t, structuredClone(t));
+          }
           catch (e) { alert(e.message); }
           finally { setBusy(null); }
         }}
         onOpen={async (file) => {
           setBusy('Opening…');
-          try { open(await loadProject(file)); }
+          try {
+            const p = await loadProject(file);
+            open(p, p._meta?.from === 'template' && hasTemplate() ? await loadTemplate() : null);
+          }
           catch (e) { alert(e.message); }
           finally { setBusy(null); }
         }}
@@ -148,7 +263,13 @@ export default function App() {
     );
   }
 
-  const item = NAV.flatMap((g) => g.items).find((i) => keyOf(i) === selected);
+  const changed = new Set(original
+    ? NAV.flatMap((g) => g.items).filter((it) => isChanged(project, original, it, langs)).map(keyOf)
+    : []);
+
+  const item = selected === 'panel:start'
+    ? { panel: 'start', title: schema.teacherCopy?.startHere?.title }
+    : NAV.flatMap((g) => g.items).find((i) => keyOf(i) === selected);
   const file = item?.file ? fileById(item.file) : null;
   const showLangPicker = file && !isParallel(file) && file.shape !== 'tree';
 
@@ -166,6 +287,18 @@ export default function App() {
           <p className="sidebar-sub">{room.subtitle}</p>
         </div>
 
+        {schema.teacherCopy?.startHere && (
+          <section className="nav-group">
+            <ul>
+              <li>
+                <button className={selected === 'panel:start' ? 'on' : ''} onClick={() => setSelected('panel:start')}>
+                  {schema.teacherCopy.startHere.title}
+                </button>
+              </li>
+            </ul>
+          </section>
+        )}
+
         {NAV.map((group) => (
           <section key={group.title} className="nav-group">
             <h2>{group.title}</h2>
@@ -177,6 +310,7 @@ export default function App() {
                   <li key={k}>
                     <button className={selected === k ? 'on' : ''} onClick={() => setSelected(k)}>
                       {it.title}
+                      {changed.has(k) && <span className="changed-dot" title="You have changed this section" aria-label="changed" />}
                       {count && <small title={count.title}>{count.text}</small>}
                     </button>
                   </li>
@@ -187,6 +321,11 @@ export default function App() {
         ))}
 
         <footer>
+          {original && (
+            <p className="changed-legend">
+              <span className="changed-dot" aria-hidden="true" /> changed from the original {room.name} room
+            </p>
+          )}
           <LiveRoomLink url={room.published} />
           <EuCofunded theme={theme} />
           <span>schema v{schema.schemaVersion}</span>
@@ -196,14 +335,28 @@ export default function App() {
       <main>
         <header className="toolbar">
           {showLangPicker && (
-            <select value={lang} onChange={(e) => setLang(e.target.value)}>
-              {langs.map((l) => <option key={l} value={l}>{l}</option>)}
-            </select>
+            <label className="lang-picker">
+              Editing
+              <select value={lang} onChange={(e) => setLang(e.target.value)}>
+                {langs.map((l) => <option key={l} value={l}>{languageName(l)}</option>)}
+              </select>
+            </label>
           )}
           <span className="spacer" />
+          {saveState && (
+            <span className={`save-state ${saveState}`} role="status">
+              {saveState === 'saving' && 'Saving…'}
+              {saveState === 'saved' && '✓ Saved in this browser'}
+              {saveState === 'off' && 'Not saved automatically — use Save project'}
+            </span>
+          )}
           <button className="theme-toggle" title="Switch theme" onClick={toggleTheme}>
             {theme === 'dark' ? '◑' : '◐'}
           </button>
+          <button
+            onClick={startPreview}
+            title="Play the room as it is now, in a new tab. After more changes, reload that tab to see them."
+          >▶ Preview</button>
           <button onClick={() => setIssues(validate(project))}>Validate</button>
           <button disabled={!!busy} onClick={async () => {
             setBusy('Saving the project…');
@@ -236,10 +389,18 @@ export default function App() {
 
         <section className="panel">
           <h2 className="panel-title">{item?.title}</h2>
+          {item && item.panel !== 'start' && <Intro itemKey={keyOf(item)} />}
+
+          {item?.panel === 'start' && <StartHere
+            guide={schema.teacherCopy.startHere}
+            changed={changed}
+            onGo={(k) => setSelected(k)}
+          />}
 
           {item?.panel === 'manifest' && <ObjectEditor
             fields={schema.manifest.fields}
             value={project.manifest}
+            original={original?.manifest}
             langs={langs}
             media={media}
             onChange={(manifest) => setProject((p) => {
@@ -259,13 +420,13 @@ export default function App() {
           {item?.panel === 'config' && <>
             <p className="note">
               How this room reaches your students, and what you get back about how they did.
-              These settings are written to <code>config.json</code> beside the room, never
-              into its content — so sharing the room never shares them.
+              These settings only decide how this copy is published. They aren't part of the
+              room itself, so sharing your room never shares them.
             </p>
             <PlatformGuide platform={project.config.platform} room={room} />
             {project.config.platform !== 'escapp' && <p className="note">
-              Anything below is readable by anyone who opens the room, so use a write-only
-              LRS key — never an administrative one.
+              Anyone who opens the room can read the settings below. If you add a
+              learning-analytics key, use one that can only send records, never an admin key.
             </p>}
             <ObjectEditor
               fields={schema.deploymentConfig.fields}
@@ -281,6 +442,7 @@ export default function App() {
             file={file}
             item={item}
             project={project}
+            original={original}
             lang={lang}
             langs={langs}
             media={media}
@@ -294,6 +456,7 @@ export default function App() {
         issues={issues}
         onClose={() => { setIssues(null); setBlockedExport(false); }}
         onExportAnyway={blockedExport ? doExport : null}
+        onJump={goTo}
       />}
     </div>
     </>
@@ -340,8 +503,15 @@ const hasSubtree = (tree, root) => {
   return Object.values(node).some((v) => v !== '' && v != null);
 };
 
-function Start({ onNew, onTemplate, onOpen, busy, theme, onToggleTheme, room, onBack }) {
+function Start({ onNew, onTemplate, onOpen, onContinue, busy, theme, onToggleTheme, room, onBack }) {
   const [langs, setLangs] = useState('en, es');
+  const [draft, setDraft] = useState(null);
+  React.useEffect(() => { loadDraft(room.id).then(setDraft); }, [room.id]);
+  const draftTitle = draft && (() => {
+    const t = draft.project?.manifest?.title;
+    const text = t && typeof t === 'object' ? t[draft.project.manifest.defaultLanguage] ?? Object.values(t)[0] : t;
+    return text || 'Untitled room';
+  })();
   return (
     <div className="start">
       <button className="theme-toggle start-theme" title="Switch theme" onClick={onToggleTheme}>
@@ -356,12 +526,36 @@ function Start({ onNew, onTemplate, onOpen, busy, theme, onToggleTheme, room, on
         <button className="link-button" onClick={onBack}>change room</button>
       </p>
 
+      {draft && (
+        <div className="draft-card">
+          <div>
+            <h2>Continue where you left off</h2>
+            <p>
+              <strong>{draftTitle}</strong>, last changed {whenSaved(draft.savedAt)}. Saved
+              automatically in this browser. If you start another {room.name} room and change
+              something, it replaces this draft.
+            </p>
+          </div>
+          <div className="draft-actions">
+            <button className="primary" disabled={!!busy} onClick={() => onContinue(draft)}>Continue</button>
+            <button
+              className="link-button"
+              onClick={async () => {
+                if (!window.confirm('Throw away this draft? It cannot be brought back, unless you saved it with Save project.')) return;
+                await discardDraft(room.id);
+                setDraft(null);
+              }}
+            >Throw away this draft</button>
+          </div>
+        </div>
+      )}
+
       <div className="start-actions">
         <div>
           <h2>Start from {room.name}</h2>
           <p>
-            The complete original room in {room.languages.join(', ')} — every piece of its
-            content, ready to rewrite for your own topic.
+            The complete original room in {listOf(room.languages.map(languageName))}. Every post,
+            puzzle and hint is there, ready to rewrite for your own topic. The easiest way to begin.
           </p>
           <button className="primary" disabled={!hasTemplate() || !!busy} onClick={onTemplate}>
             {hasTemplate() ? `Open the ${room.name} room` : 'Template not built'}
@@ -372,17 +566,17 @@ function Start({ onNew, onTemplate, onOpen, busy, theme, onToggleTheme, room, on
         <div>
           <h2>Start blank</h2>
           <p>
-            No accounts, posts or cases — but the interface text comes along, since the
-            engine needs every string to render.
+            No accounts, posts or puzzles: you write everything yourself. The game's buttons
+            and screen text are included, because the game can't run without them.
           </p>
-          <label>Languages <input value={langs} onChange={(e) => setLangs(e.target.value)} /></label>
+          <label>Languages, as short codes (en, es, fi, sr) <input value={langs} onChange={(e) => setLangs(e.target.value)} /></label>
           <button disabled={!!busy} onClick={() => onNew(langs.split(',').map((s) => s.trim()).filter(Boolean))}>
             Create empty room
           </button>
         </div>
         <div>
           <h2>Open</h2>
-          <p>A saved <code>.room.zip</code> project, or a previously exported room.</p>
+          <p>Carry on with a room you saved with <strong>Save project</strong> (a file ending in .room.zip), or open a room you exported.</p>
           <input type="file" accept=".zip" onChange={(e) => e.target.files[0] && onOpen(e.target.files[0])} />
         </div>
       </div>
@@ -395,21 +589,34 @@ function Start({ onNew, onTemplate, onOpen, busy, theme, onToggleTheme, room, on
   );
 }
 
-function ObjectEditor({ fields, value, langs, media, onChange }) {
+function ObjectEditor({ fields, value, original, langs, media, onChange }) {
   // Conditional fields: the platform choice swaps the xAPI block for the Escapp one.
+  const visible = visibleFields(fields, value);
+  const render = (f) => (
+    <Field
+      key={f.name}
+      field={expandPerLanguage(f, langs)}
+      row={value}
+      original={original}
+      langs={langs}
+      media={media}
+      ctx={{ langs }}
+      onChange={onChange}
+    />
+  );
+  // Fields most teachers never need sit in a closed section at the end, so
+  // the page starts with the ones that change what students see.
+  const advanced = visible.filter((f) => f.advanced);
   return (
     <div className="rows">
-      {visibleFields(fields, value).map((f) => (
-        <Field
-          key={f.name}
-          field={expandPerLanguage(f, langs)}
-          row={value}
-          langs={langs}
-          media={media}
-          ctx={{ langs }}
-          onChange={onChange}
-        />
-      ))}
+      {visible.filter((f) => !f.advanced).map(render)}
+      {advanced.length > 0 && (
+        <details className="advanced">
+          <summary>Advanced settings</summary>
+          <p className="help">Most rooms work without changing these.</p>
+          {advanced.map(render)}
+        </details>
+      )}
     </div>
   );
 }
@@ -417,7 +624,7 @@ function ObjectEditor({ fields, value, langs, media, onChange }) {
 /** `perLanguage: true` in the schema means one value per language (video URLs). */
 const expandPerLanguage = (f, langs) => (f.perLanguage ? { ...f, localized: true } : f);
 
-function FileEditor({ file, item, project, lang, langs, media, updateContent }) {
+function FileEditor({ file, item, project, original, lang, langs, media, updateContent }) {
   /**
    * Some fields describe a value that lives in another file — the pre/post-test
    * answer key points at the question wording in the dictionary. This gives
@@ -444,7 +651,7 @@ function FileEditor({ file, item, project, lang, langs, media, updateContent }) 
   });
 
   if (file.shape === 'tree') {
-      return <TreeEditor file={file} subtree={item.subtree} project={project} langs={langs} updateContent={updateContent} />;
+      return <TreeEditor file={file} subtree={item.subtree} project={project} original={original} langs={langs} updateContent={updateContent} />;
   }
 
   const grouped = file.shape === 'groupedArray';
@@ -454,6 +661,8 @@ function FileEditor({ file, item, project, lang, langs, media, updateContent }) 
     : parallel
       ? project.content[file.id] ?? []
       : project.content[file.id]?.[lang] ?? [];
+
+  const findOriginal = originalRowFinder(original, file, { lang, group: item.group });
 
   const writeRows = (next) => {
     updateContent((content) => {
@@ -468,14 +677,14 @@ function FileEditor({ file, item, project, lang, langs, media, updateContent }) 
     <div className="rows">
       <p className="note">
         {parallel
-          ? 'Shared across languages — translate each entry in place.'
-          : `Independent per language. You are editing ${lang}; other languages can have a different number of entries.`}
+          ? 'One list for all languages: write each entry in every language.'
+          : `Each language has its own list, and they can be different lengths. You are editing ${languageName(lang)} — choose another language at the top of the page.`}
         {file.help ? ` ${file.help}` : ''}
       </p>
       {rows.map((row, i) => (
-        <article key={i} className="row">
+        <article key={i} id={`entry-${i}`} className="row">
           <header>
-            <strong>#{i + 1} {rowLabel(row, file)}</strong>
+            <strong>#{i + 1} {rowLabel(row, file, langs[0])}</strong>
             <button className="danger" onClick={() => writeRows(rows.filter((_, n) => n !== i))}>delete</button>
           </header>
           {(file.fields ?? []).map((f) => (
@@ -483,6 +692,7 @@ function FileEditor({ file, item, project, lang, langs, media, updateContent }) 
               key={f.name}
               field={f}
               row={row}
+              original={findOriginal(row)}
               langs={langs}
               lang={lang}
               media={media}
@@ -492,26 +702,40 @@ function FileEditor({ file, item, project, lang, langs, media, updateContent }) 
           ))}
         </article>
       ))}
-      <button onClick={() => writeRows([...rows, blankRow(file)])}>Add entry</button>
+      <button onClick={() => writeRows([...rows, blankRow(file)])}>{file.addLabel ?? 'Add entry'}</button>
     </div>
   );
 }
 
-function rowLabel(row, file) {
-  const v = file.idField ? get(row, file.idField) : null;
-  if (typeof v === 'string' && v) return v;
-  const first = (file.fields ?? [])[0];
-  const fv = first ? get(row, first.name) : null;
-  const text = typeof fv === 'object' ? Object.values(fv ?? {})[0] : fv;
-  return typeof text === 'string' && text ? text.slice(0, 48) : '(untitled)';
+/**
+ * The heading of each entry. An id that says something ("FireTruthNow") is
+ * used as it is; a bare number or nothing falls back to the start of the
+ * entry's text, so statements read "#2 Verified accounts are always…" rather
+ * than "#2 (untitled)".
+ */
+function rowLabel(row, file, lang) {
+  const id = file.idField ? get(row, file.idField) : null;
+  if (typeof id === 'string' && id && !/^\d+$/.test(id)) return id;
+
+  const textField = (file.fields ?? []).find((f) => f.type === 'longtext' || (f.localized && f.type === 'text'));
+  const tv = textField ? get(row, textField.name) : null;
+  const text = tv && typeof tv === 'object' ? tv[lang] ?? Object.values(tv)[0] : tv;
+  if (typeof text === 'string' && text.trim()) {
+    const plain = text.replace(/<[^>]+>/g, '').trim();
+    return plain.length > 60 ? `${plain.slice(0, 60)}…` : plain;
+  }
+  if (id != null && id !== '') return String(id);
+  return '(new entry)';
 }
 
-function TreeEditor({ file, subtree, project, langs, updateContent }) {
+function TreeEditor({ file, subtree, project, original, langs, updateContent }) {
   const trees = project.content[file.id] ?? {};
   const keys = useMemo(() => {
     const all = new Set();
     for (const l of langs) flatten(trees[l], '', all);
-    const list = [...all].sort();
+    // In the game's own order (round 1, 2, 3 …), not alphabetical, which
+    // put "justify" before "round1" and "#10" before "#2".
+    const list = [...all];
     return subtree ? list.filter((k) => k === subtree || k.startsWith(`${subtree}.`)) : list;
   }, [trees, langs, subtree]);
 
@@ -524,42 +748,130 @@ function TreeEditor({ file, subtree, project, langs, updateContent }) {
     });
   };
 
+  const [query, setQuery] = useState('');
+
   if (!keys.length) {
     return <p className="note">
       {subtree
-        ? `Nothing under "${subtree}" yet. Briefings live in the interface text, so they arrive with the ECHO room or an imported spreadsheet.`
-        : 'Empty. Interface text normally comes in from the ECHO room or an imported spreadsheet rather than being typed key by key.'}
+        ? 'Nothing here yet. This text comes with the original room, so start from it (or open a saved project) to edit it here.'
+        : 'Empty. The game text comes with the original room, so start from it (or open a saved project) to edit it here.'}
     </p>;
   }
 
-  return (
-    <table className="tree">
-      <thead><tr><th>key</th>{langs.map((l) => <th key={l}>{l}</th>)}</tr></thead>
-      <tbody>
-        {keys.map((k) => (
-          <tr key={k}>
-            <td><code>{subtree ? k.slice(subtree.length + 1) || k.split('.').pop() : k}</code></td>
-            {langs.map((l) => (
-              <td key={l}>
-                <textarea
-                  rows={subtree ? 4 : 1}
-                  value={get(trees[l] ?? {}, k) ?? ''}
-                  className={get(trees[l] ?? {}, k) ? '' : 'missing'}
-                  onChange={(e) => write(l, k, e.target.value)}
-                />
-              </td>
-            ))}
-          </tr>
+  const copy = schema.teacherCopy ?? {};
+  const valueOf = (l, k) => get(trees[l] ?? {}, k) ?? '';
+  const canResetText = (l, k) => {
+    const o = originalText(original, file.id, l, k);
+    return typeof o === 'string' && o !== valueOf(l, k);
+  };
+
+  /** One text, every language side by side, named in words with its key underneath. */
+  const renderRow = (k, name) => (
+    <div key={k} className="text-row">
+      <div className="text-row-name">
+        {name}
+        <code>{k}</code>
+      </div>
+      <div className="text-row-langs">
+        {langs.map((l) => (
+          <label key={l} className="text-row-lang">
+            <span className="lang-tag">{l}</span>
+            <textarea
+              rows={rowsFor(valueOf(l, k), subtree ? 4 : 1)}
+              value={valueOf(l, k)}
+              className={valueOf(l, k) ? '' : 'missing'}
+              onChange={(e) => write(l, k, e.target.value)}
+            />
+            {canResetText(l, k) && (
+              <button
+                type="button"
+                className="reset-mini"
+                title="Reset to original"
+                aria-label={`Reset the ${l} text to the original`}
+                onClick={() => write(l, k, originalText(original, file.id, l, k))}
+              >↺</button>
+            )}
+          </label>
         ))}
-      </tbody>
-    </table>
+      </div>
+    </div>
+  );
+
+  // A briefing page holds a couple of texts: no grouping or search needed.
+  if (subtree) {
+    return (
+      <div className="text-rows">
+        {keys.map((k) => {
+          const rel = k.slice(subtree.length + 1) || k.split('.').pop();
+          return renderRow(k, humanKey(rel));
+        })}
+      </div>
+    );
+  }
+
+  // The whole interface: one closed section per screen, in the order the
+  // player meets them, and a search across the wording in every language.
+  const q = query.trim().toLowerCase();
+  const matches = (k) => !q || k.toLowerCase().includes(q)
+    || langs.some((l) => String(valueOf(l, k)).toLowerCase().includes(q));
+  const order = Object.keys(copy.screens ?? {});
+  const groups = new Map();
+  for (const k of keys.filter(matches)) {
+    const top = k.split('.')[0];
+    if (!groups.has(top)) groups.set(top, []);
+    groups.get(top).push(k);
+  }
+  const rank = (top) => (order.includes(top) ? order.indexOf(top) : order.length);
+  const tops = [...groups.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+
+  return (
+    <div className="text-rows">
+      <input
+        type="search"
+        className="text-search"
+        placeholder="Find text, e.g. a sentence you saw in the game"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {q && !tops.length && <p className="help">No text matches "{query}".</p>}
+      {tops.map((top) => (
+        <details key={top} className="screen-group" open={!!q}>
+          <summary>
+            {copy.screens?.[top] ?? humanKey(top)}
+            <small>{groups.get(top).length} {groups.get(top).length === 1 ? 'text' : 'texts'}</small>
+          </summary>
+          {groups.get(top).map((k) => renderRow(k, humanKey(k.split('.').slice(1).join('.') || top)))}
+        </details>
+      ))}
+    </div>
   );
 }
 
+/**
+ * "hintContent.abnormalRatio" -> "Hint content › Abnormal ratio". A room's
+ * wording file can name segments in words (keyLabels), and list positions
+ * read as "#1", "#2".
+ */
+const humanKey = (dotted) => dotted
+  .split('.')
+  .map((seg) => schema.teacherCopy?.keyLabels?.[seg]
+    ?? (/^\d+$/.test(seg) ? `#${Number(seg) + 1}`
+      : seg.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase())))
+  .join(' › ');
+
+/** Tall enough to show the whole text without scrolling inside the box. */
+const rowsFor = (text, min) => Math.max(min, Math.min(12, Math.ceil(String(text).length / 38) + (String(text).match(/\n/g)?.length ?? 0)));
+
+/**
+ * Every editable text in a dictionary, as dotted paths. Lists are walked too
+ * (story.rounds.0.options.1.text): shown whole, a list of hint questions read
+ * as one comma-joined line, and typing in it replaced the list with a string
+ * the game could not read.
+ */
 function flatten(obj, prefix, out) {
   for (const [k, v] of Object.entries(obj ?? {})) {
-    if (v && typeof v === 'object' && !Array.isArray(v)) flatten(v, `${prefix}${k}.`, out);
-    else out.add(`${prefix}${k}`);
+    if (v && typeof v === 'object') flatten(v, `${prefix}${k}.`, out);
+    else if (typeof v === 'string') out.add(`${prefix}${k}`);
   }
 }
 
@@ -570,4 +882,46 @@ function blankRow(file) {
     else if (f.type === 'list' || f.type === 'stringList') set(row, f.name, []);
   }
   return row;
+}
+
+/** "English, Spanish and Finnish" */
+const listOf = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+
+/**
+ * The first page of a room: the order to work in, each step a button to its
+ * page, with the same "changed" dot the sidebar shows.
+ */
+function StartHere({ guide, changed, onGo }) {
+  return (
+    <div className="start-here">
+      {guide.intro && <div className="intro"><p>{guide.intro}</p></div>}
+      <ol className="steps">
+        {guide.steps.map((step, i) => {
+          const done = (step.go ?? []).some((k) => changed.has(k));
+          return (
+            <li key={i} className="step">
+              <span className="step-num" aria-hidden="true">{i + 1}</span>
+              <div className="step-body">
+                <h3>
+                  {step.title}
+                  {done && <span className="changed-dot" title="You have changed this" aria-label="changed" />}
+                </h3>
+                <p>{step.text}</p>
+                <div className="step-links">
+                  {(step.links ?? []).map(([label, key]) => (
+                    <button key={key} onClick={() => onGo(key)}>{label} →</button>
+                  ))}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {guide.tips && (
+        <div className="tips">
+          {guide.tips.map((t, i) => <p key={i}>{t}</p>)}
+        </div>
+      )}
+    </div>
+  );
 }

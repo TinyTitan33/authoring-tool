@@ -20,26 +20,26 @@ export default function EscappPanel({ project }) {
   return (
     <div className="escapp-panel">
       <p className="note">
-        Nothing to configure here. Escapp injects the endpoint and locale when it serves the
-        room, and the app declares its linked puzzle ids ({spec.linkedPuzzleIds.join(', ')})
-        itself. Progress and analytics are Escapp's, so there is no LRS either.
-        Export produces a <strong>complete escape room</strong> for Escapp's
-        <em>Escape rooms &rarr; Import</em>. It arrives as a draft with these five puzzles,
-        their solutions and their hints already set, and the app attached as a web app asset.
+        There's nothing to set up here: on Escapp, Escapp runs the timer, keeps track of each
+        team's progress and checks their answers. The export button makes a{' '}
+        <strong>complete escape room</strong> for Escapp. In Escapp, go to{' '}
+        <em>Escape rooms &rarr; Import</em> and choose the file. It arrives as a draft with its
+        puzzles, their answers and their hints already filled in.
       </p>
       <p className="note">
         Licence: <strong>{schema.deploymentConfig?.fixed?.['escapp.license'] ?? 'CC BY-NC-SA'}</strong>{' '}
-        — fixed for the project's rooms, written into the export. Subject area, level and topics
-        are prefilled below and yours to change.
+        — the same for all the project's rooms, and added to the export for you. Subject area,
+        level and topics are filled in below; change them if you like.
       </p>
       <p className="note">
-        These solutions are written into the import file, so there is nothing to copy by hand.
-        They come from your content, so they change when you edit it — re-export after editing.
+        The answers below are worked out from your content and go into the import file
+        automatically, so there is nothing to copy. If you edit the room, export it again so
+        Escapp gets the new answers.
       </p>
 
       <table className="escapp-table">
         <thead>
-          <tr><th>#</th><th>Puzzle</th><th>Solution</th></tr>
+          <tr><th>#</th><th>Puzzle</th><th>Answer</th></tr>
         </thead>
         <tbody>
           {rows.map((r) => (
@@ -52,7 +52,7 @@ export default function EscappPanel({ project }) {
               <td>
                 {r.value
                   ? <code className="escapp-solution">{r.value}</code>
-                  : <span className="tag tag-missing">cannot compute</span>}
+                  : <span className="tag tag-missing">can't work it out yet</span>}
                 {r.warning && <p className="help warn">{r.warning}</p>}
               </td>
             </tr>

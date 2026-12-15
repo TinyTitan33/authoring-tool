@@ -30,10 +30,12 @@ export const set = (obj, dotted, value) => {
   const keys = dotted.split('.');
   const last = keys.pop();
   let cur = obj;
-  for (const k of keys) {
-    if (cur[k] == null || typeof cur[k] !== 'object') cur[k] = {};
+  keys.forEach((k, i) => {
+    // A numeric next key means a list position (story.rounds.0.title).
+    const next = i + 1 < keys.length ? keys[i + 1] : last;
+    if (cur[k] == null || typeof cur[k] !== 'object') cur[k] = /^\d+$/.test(next) ? [] : {};
     cur = cur[k];
-  }
+  });
   cur[last] = value;
   return obj;
 };

@@ -62,36 +62,14 @@ export async function exportRoom(project, { target = 'standalone', onProgress = 
   onProgress({ stage: 'Adding your content…' });
 
   // 1. Content bundle, under content/ so the engine can fetch it at runtime.
-  const content = appRoot.folder('content');
-  content.file('room.json', JSON.stringify(project.manifest, null, 2));
-  for (const file of files) {
-    const data = correctFirst(file, project.content[file.id]);
-    if (data == null) continue;
-    if (file.path.includes('{lang}')) {
-      for (const lang of langs) {
-        content.file(pathFor(file, lang), JSON.stringify(data[lang] ?? [], null, 2));
-      }
-    } else {
-      content.file(file.path, JSON.stringify(data, null, 2));
-    }
-  }
-  for (const [name, blob] of Object.entries(project.media)) {
-    content.file(`media/${name}`, blob);
-  }
+  for (const [path, data] of contentFiles(project)) appRoot.file(path, data);
 
   // 2. Deployment config — standalone only. An Escapp room is configured by
   //    Escapp: the server injects window.ESCAPP_APP_SETTINGS (endpoint and
   //    locale) when it serves the app, the app declares its own linked puzzle
   //    ids, and Escapp records all progress, so there is nothing to write.
   if (target !== 'escapp') {
-    const chosen = { ...project.config, platform: target };
-    const config = { platform: target, engineVersion: schema.engine.minEngineVersion };
-    for (const f of visibleFields(schema.deploymentConfig.fields, chosen)) {
-      const v = get(chosen, f.name);
-      if (v != null && v !== '') setDotted(config, f.name, v);
-    }
-    if (!config.xapi?.endpoint || !config.xapi?.auth) delete config.xapi;
-    zip.file('config.json', JSON.stringify(config, null, 2));
+    zip.file('config.json', JSON.stringify(configFor(project, target), null, 2));
     zip.file('config.example.json', JSON.stringify(exampleConfig(), null, 2));
 
     // SPA host rules, so the zip works on Netlify and GitHub Pages unchanged.
@@ -125,6 +103,43 @@ export async function exportRoom(project, { target = 'standalone', onProgress = 
     /* JSZip reports as it goes, which is most of the wait. */
     (meta) => onProgress({ stage: 'Compressing…', percent: meta.percent }),
   );
+}
+
+/**
+ * The room's content as the engine reads it: [path, data] pairs under
+ * content/. Shared by the export and the preview, so what a teacher previews
+ * is exactly what they would ship.
+ */
+export function contentFiles(project) {
+  const langs = project.manifest.languages ?? ['en'];
+  const out = [['content/room.json', JSON.stringify(project.manifest, null, 2)]];
+  for (const file of files) {
+    const data = correctFirst(file, project.content[file.id]);
+    if (data == null) continue;
+    if (file.path.includes('{lang}')) {
+      for (const lang of langs) {
+        out.push([`content/${pathFor(file, lang)}`, JSON.stringify(data[lang] ?? [], null, 2)]);
+      }
+    } else {
+      out.push([`content/${file.path}`, JSON.stringify(data, null, 2)]);
+    }
+  }
+  for (const [name, blob] of Object.entries(project.media ?? {})) {
+    out.push([`content/media/${name}`, blob]);
+  }
+  return out;
+}
+
+/** config.json for a self-hosted room: the deployment settings that apply. */
+export function configFor(project, target = 'standalone') {
+  const chosen = { ...project.config, platform: target };
+  const config = { platform: target, engineVersion: schema.engine.minEngineVersion };
+  for (const f of visibleFields(schema.deploymentConfig.fields, chosen)) {
+    const v = get(chosen, f.name);
+    if (v != null && v !== '') setDotted(config, f.name, v);
+  }
+  if (!config.xapi?.endpoint || !config.xapi?.auth) delete config.xapi;
+  return config;
 }
 
 /**

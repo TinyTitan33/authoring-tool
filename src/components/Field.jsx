@@ -15,11 +15,17 @@ import { processImage, formatBytes } from '../lib/images.js';
 const humanise = (seg) =>
   seg.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()).toLowerCase();
 
-const labelOf = (field) =>
-  field.label ??
-  field.name.split('.').map(humanise).join(' · ').replace(/^./, (c) => c.toUpperCase());
+const labelOf = (field) => {
+  if (field.label) return field.label;
+  const name = field.name.split('.').map(humanise).join(' · ').replace(/^./, (c) => c.toUpperCase());
+  // Durations are stored in ms but edited in minutes (see Control).
+  return field.type === 'duration' ? `${name.replace(/ ms$/, '')} (minutes)` : name;
+};
 
-export default function Field({ field, row, langs, lang, media, onChange, ctx }) {
+/** The developer's name for a field, in brackets after the plain one: "Kind of web space (router)". */
+const techName = (field) => field.techName && <span className="tech-name"> ({field.techName})</span>;
+
+export default function Field({ field, row, langs, lang, media, onChange, ctx, original }) {
   const value = get(row, field.name);
   const required = isRequired(field, row);
 
@@ -29,12 +35,27 @@ export default function Field({ field, row, langs, lang, media, onChange, ctx })
     onChange(next);
   };
 
+  // `original` is the same entry in the room the project started from, when
+  // it can be matched. Offer to put the field back only when it differs.
+  const originalValue = original ? get(original, field.name) : undefined;
+  const canReset = originalValue !== undefined
+    && JSON.stringify(originalValue) !== JSON.stringify(value ?? null);
+  const reset = canReset && (
+    <button
+      type="button"
+      className="link-button reset"
+      onClick={() => write(structuredClone(originalValue))}
+    >
+      ↺ Reset to original{field.localized ? ' (all languages)' : ''}
+    </button>
+  );
+
   // A localized field stores { en: …, es: … } and is edited for every language
   // at once, side by side. Only "parallel" files have these.
   if (field.localized) {
     return (
       <div className="field">
-        <label>{labelOf(field)}{required && <span className="req">*</span>}</label>
+        <label>{labelOf(field)}{techName(field)}{required && <span className="req">*</span>}</label>
         <div className="localized">
           {langs.map((l) => (
             <div key={l} className="localized-row">
@@ -49,15 +70,17 @@ export default function Field({ field, row, langs, lang, media, onChange, ctx })
           ))}
         </div>
         {field.help && <p className="help">{field.help}</p>}
+        {reset}
       </div>
     );
   }
 
   return (
     <div className="field">
-      <label>{labelOf(field)}{required && <span className="req">*</span>}</label>
+      <label>{labelOf(field)}{techName(field)}{required && <span className="req">*</span>}</label>
       <Control field={field} value={value} media={media} onChange={write} ctx={ctx} row={row} />
       {field.help && <p className="help">{field.help}</p>}
+      {reset}
     </div>
   );
 }
@@ -65,10 +88,22 @@ export default function Field({ field, row, langs, lang, media, onChange, ctx })
 function Control({ field, value, media, onChange, ctx, row }) {
   switch (field.type) {
     case 'longtext':
-      return <textarea rows={4} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
+      return <LongText value={value} onChange={onChange} />;
+
+    case 'duration':
+      // Stored in milliseconds, which is what the engine reads; edited in
+      // minutes, which is what a teacher thinks in.
+      return (
+        <input
+          type="number"
+          min={1}
+          step={1}
+          value={value == null ? '' : Math.round((value / 60000) * 100) / 100}
+          onChange={(e) => onChange(e.target.value === '' ? null : Math.round(Number(e.target.value) * 60000))}
+        />
+      );
 
     case 'number':
-    case 'duration':
       return (
         <input
           type="number"
@@ -184,7 +219,7 @@ function Indicator({ value, onChange }) {
           checked={present}
           onChange={(e) => onChange(e.target.checked ? (mandatory ? { value: true, mandatory: true } : true) : false)}
         />
-        present
+        This account shows it
       </label>
       <label className="inline">
         <input
@@ -193,9 +228,52 @@ function Indicator({ value, onChange }) {
           checked={mandatory}
           onChange={(e) => onChange(e.target.checked ? { value: true, mandatory: true } : true)}
         />
-        mandatory
+        Players must spot it
       </label>
     </div>
+  );
+}
+
+/**
+ * Some long texts are stored as HTML paragraphs ("<p>…</p><p>…</p>"). Showing
+ * the tags makes the text hard to edit without breaking it, so such a value is
+ * shown as plain paragraphs separated by an empty line and turned back into
+ * <p> blocks on every change. Any other value is edited exactly as stored.
+ */
+const PARAGRAPHS = /^\s*(<p>[\s\S]*?<\/p>\s*)+$/;
+const isParagraphHtml = (v) => typeof v === 'string' && PARAGRAPHS.test(v)
+  && !/<(?!\/?p>)/.test(v);
+
+const fromParagraphs = (html) => [...html.matchAll(/<p>([\s\S]*?)<\/p>/g)].map((m) => m[1]).join('\n\n');
+const toParagraphs = (text) => text
+  .split(/\n\s*\n/)
+  .map((p) => p.trim())
+  .filter(Boolean)
+  .map((p) => `<p>${p}</p>`)
+  .join('\n\n');
+
+function LongText({ value, onChange }) {
+  // Decided once per value shape, so typing an empty line mid-edit never
+  // switches the mode under the cursor.
+  const [html] = React.useState(() => isParagraphHtml(value));
+  const [text, setText] = React.useState(() => (html ? fromParagraphs(value) : value ?? ''));
+
+  // Follow outside changes (another row loaded, a language seeded).
+  const shown = html ? toParagraphs(text) : text;
+  React.useEffect(() => {
+    if ((value ?? '') !== shown) setText(html && isParagraphHtml(value) ? fromParagraphs(value) : value ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+
+  return (
+    <textarea
+      rows={4}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(html ? toParagraphs(e.target.value) : e.target.value);
+      }}
+    />
   );
 }
 
@@ -312,7 +390,7 @@ function ListField({ field, value, media, onChange }) {
           <button onClick={() => onChange(items.filter((_, n) => n !== i))}>×</button>
         </div>
       ))}
-      <button onClick={() => onChange([...items, blank()])}>Add {field.name.replace(/s$/, '')}</button>
+      <button onClick={() => onChange([...items, blank()])}>{field.addLabel ?? `Add ${field.name.replace(/s$/, '')}`}</button>
     </div>
   );
 }

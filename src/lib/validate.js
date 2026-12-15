@@ -42,15 +42,16 @@ function checkFields(rows, file, where, out) {
     for (const f of file.fields ?? []) {
       const v = get(row, f.name);
       const empty = v == null || v === '';
-      if (f.required && empty) out.push(err(`${where} #${i + 1}`, `Missing required field "${f.name}".`));
+      const name = f.label ?? f.name;
+      if (f.required && empty) out.push(err(`${where} #${i + 1}`, `"${name}" is empty — it needs filling in.`));
       if (f.unique && !empty) {
         const key = `${f.name}:${v}`;
-        if (seen.has(key)) out.push(err(`${where} #${i + 1}`, `Duplicate ${f.name} "${v}" (also row #${seen.get(key) + 1}).`));
+        if (seen.has(key)) out.push(err(`${where} #${i + 1}`, `"${name}" is "${v}", the same as #${seen.get(key) + 1}. Each one needs to be different.`));
         else seen.set(key, i);
       }
       if (f.type === 'number' && !empty) {
-        if (f.min != null && v < f.min) out.push(err(`${where} #${i + 1}`, `"${f.name}" is below ${f.min}.`));
-        if (f.max != null && v > f.max) out.push(err(`${where} #${i + 1}`, `"${f.name}" is above ${f.max}.`));
+        if (f.min != null && v < f.min) out.push(err(`${where} #${i + 1}`, `"${name}" is below ${f.min}.`));
+        if (f.max != null && v > f.max) out.push(err(`${where} #${i + 1}`, `"${name}" is above ${f.max}.`));
       }
     }
   });
@@ -256,10 +257,10 @@ function checkRule(rule, { project, file, lang, rows, manifest }, out) {
         if (f.type === 'keyMap') {
           const missing = (f.keys ?? []).filter((k) => !v?.[k]);
           if (missing.length) {
-            out.push(err('Deployment', `"${f.name}" is missing an id for ${missing.join(', ')}.`));
+            out.push(err('Deployment', `"${f.label ?? f.name}" is missing an id for ${missing.join(', ')}.`));
           }
         } else if (v == null || v === '') {
-          out.push(err('Deployment', `"${f.name}" is required when platform is "${config.platform}".`));
+          out.push(err('Deployment', `"${f.label ?? f.name}" is required when platform is "${config.platform}".`));
         }
       }
       break;
@@ -281,16 +282,41 @@ export function validate(project) {
     const value = get(manifest, field);
     if (!value || String(value).length < 4) continue;
     const token = `{{${field}}}`;
+    // Whole words in the text only. A plain substring search flagged
+    // "derecho", "echo-1" and image URLs for the username "echo" — ten
+    // warnings on the untouched room, none of which a teacher could act on.
+    const word = new RegExp(
+      `(?<![\\p{L}\\p{N}_@/.-])${String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_/-]|\\.[\\p{L}\\p{N}])`, 'u');
+    // Named by the page a teacher would open: a hit inside the mission brief
+    // says "Mission brief", not the whole of the interface text.
+    const places = [];
+    const add = (name, target) => { if (!places.some((p) => p.name === name)) places.push({ name, target }); };
     for (const file of files) {
       const data = project.content[file.id];
       if (data == null) continue;
-      const text = JSON.stringify(data);
-      if (!text.includes(JSON.stringify(String(value)).slice(1, -1))) continue;
-      out.push(warn(file.title ?? file.id,
-        `Some text spells out "${value}" instead of saying ${token}. `
-        + `Change the ${field.split('.').pop()} and that text will still show the old one. `
-        + `Write ${token} and it follows the setting.`));
+      if (file.shape === 'tree') {
+        for (const l of langs) {
+          for (const path of textPaths(data[l], (s) => word.test(s))) {
+            const sub = (schema.navigation ?? []).flatMap((g) => g.items)
+              .find((it) => it.file === file.id && it.subtree && (path === it.subtree || path.startsWith(`${it.subtree}.`)));
+            if (sub) add(sub.title, { file: file.id, subtree: sub.subtree });
+            else add(file.title ?? file.id, { file: file.id });
+          }
+        }
+      } else if (someText(data, (s) => word.test(s))) {
+        add(file.title ?? file.id, null);
+      }
     }
+    if (!places.length) continue;
+    const what = field.split('.').pop();
+    const names = places.map((p) => p.name);
+    out.push({
+      ...warn(names[0],
+        `The login ${what} "${value}" is written out in ${names.length === 1 ? names[0] : `${names.length} places (${names.join(', ')})`}. `
+        + `If you change the ${what} in Room settings, that text will still show the old one. `
+        + `Write ${token} there instead and the game fills in the current ${what}.`),
+      target: places[0].target,
+    });
   }
 
   if (!langs.length) {
@@ -318,7 +344,7 @@ export function validate(project) {
           const v = get(row, f.name);
           const missing = langs.filter((l) => !v || typeof v !== 'object' || !v[l]);
           if (missing.length) {
-            out.push(err(`${label} #${i + 1}`, `"${f.name}" has no ${missing.join(', ')} translation.`, 'warning'));
+            out.push(err(`${label} #${i + 1}`, `"${f.label ?? f.name}" has no ${missing.join(', ')} translation.`, 'warning'));
           }
         });
       }
@@ -350,7 +376,53 @@ export function validate(project) {
     out.push(err('Media', `${inherited.size} image(s) are still the room's original artwork, loaded from the published version rather than bundled in your zip. That is fine — replace one to make it yours.`, 'warning'));
   }
 
+  return out.map((issue) => ({ ...issue, target: issue.target ?? targetOf(issue.where) }));
+}
+
+/** Dotted paths of the text values in a tree that pass `test`. */
+function textPaths(tree, test, prefix = '', out = []) {
+  for (const [k, v] of Object.entries(tree ?? {})) {
+    if (typeof v === 'string') { if (test(v)) out.push(`${prefix}${k}`); }
+    else if (v && typeof v === 'object' && !Array.isArray(v)) textPaths(v, test, `${prefix}${k}.`, out);
+  }
   return out;
+}
+
+/** True when any text value (not a key) anywhere in `data` passes `test`. */
+function someText(data, test) {
+  if (typeof data === 'string') return test(data);
+  if (Array.isArray(data)) return data.some((v) => someText(v, test));
+  if (data && typeof data === 'object') return Object.values(data).some((v) => someText(v, test));
+  return false;
+}
+
+/**
+ * Where an issue lives, as something the editor can open: a settings panel,
+ * or a content file with its language, hint group and entry number. Read back
+ * from the `where` labels built above ("Accounts (es) #3", "Hints · Challenge
+ * 2 #1", "Deployment"), so every rule gets a target without each having to
+ * build one. Null when the label names nothing that can be opened.
+ */
+function targetOf(where) {
+  if (!where) return null;
+  if (where === 'Room settings') return { panel: 'manifest' };
+  if (where === 'Deployment') return { panel: 'config' };
+  const m = /^(.*?)(?: #(\d+))?$/.exec(where);
+  const row = m[2] ? Number(m[2]) - 1 : null;
+  let label = m[1];
+  let lang = null;
+  const l = / \(([a-z]{2,3}(?:-[A-Za-z]+)?)\)$/.exec(label);
+  if (l) { lang = l[1]; label = label.slice(0, l.index); }
+  for (const file of files) {
+    const title = file.title ?? file.id;
+    if (label === title) return { file: file.id, lang, row };
+    if (file.shape === 'groupedArray' && label.startsWith(`${title} · `)) {
+      const groupLabel = label.slice(title.length + 3);
+      const group = (file.groups ?? []).find((g) => (file.groupLabels?.[g] ?? String(g)) === groupLabel);
+      if (group != null) return { file: file.id, group, row };
+    }
+  }
+  return null;
 }
 
 function schemaRules() {

@@ -81,6 +81,8 @@ export async function saveProject(project) {
     schemaVersion: schema.schemaVersion,
     savedAt: new Date().toISOString(),
     tool: 'er2-authoring-tool',
+    // Remembered so a reopened project can still be compared with the room it began as.
+    ...(project._meta?.from ? { from: project._meta.from } : {}),
   }, null, 2));
 
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
