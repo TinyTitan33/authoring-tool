@@ -1,6 +1,9 @@
 import React from 'react';
-import { get, set, isRequired } from '../lib/schema.js';
+import { get, set, isRequired, activeRoomId } from '../lib/schema.js';
+import { roomById } from '../lib/rooms.js';
+import { languageName } from '../lib/languages.js';
 import { processImage, formatBytes } from '../lib/images.js';
+import LanguagePicker from './LanguagePicker.jsx';
 
 /**
  * One form control, chosen by the schema's field type. Adding a type in ER2's
@@ -172,17 +175,17 @@ function Control({ field, value, media, onChange, ctx, row }) {
       return (
         <select value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}>
           <option value="">{field.emptyLabel ?? '— follow Escapp —'}</option>
-          {(ctx?.langs ?? []).map((l) => <option key={l} value={l}>{l}</option>)}
+          {(ctx?.langs ?? []).map((l) => <option key={l} value={l}>{languageName(l)}</option>)}
         </select>
       );
 
     case 'languageList':
       return (
-        <input
-          type="text"
-          placeholder="en, es, fi"
-          value={Array.isArray(value) ? value.join(', ') : ''}
-          onChange={(e) => onChange(e.target.value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))}
+        <LanguagePicker
+          value={value}
+          offered={roomById(activeRoomId)?.languages}
+          locked={row?.defaultLanguage}
+          onChange={onChange}
         />
       );
 

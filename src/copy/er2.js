@@ -115,7 +115,7 @@ export default {
     'locales@messagesApp.messages.challenge1': 'The message that introduces challenge 1.',
     accounts:
       'Challenge 1: players look at social media accounts and decide which are bots and which are real people. For each bot, they also tick the warning signs that gave it away.\n\n' +
-      'For every account, tick "This is a bot", or leave it unticked for a real person. For a bot, tick each warning sign its profile and posts really show, and tick "Players must spot it" on the signs a player has to choose to get that bot right. Every bot needs at least one of those.\n\n' +
+      'For every account, tick "This is a bot", or leave it unticked for a real person. For a bot, tick each warning sign its profile and posts really show, and tick "Players must spot it" on the signs a player has to choose to get that bot right. Tick at least one for each bot, or any answer will count as right.\n\n' +
       'Each game shows a random selection of bots and real accounts. How many of each is set in Room settings.',
     posts:
       'The posts each account has published. Players read them as evidence, so a bot\'s posts should show its warning signs, for example emotional language or posting at odd hours.',
@@ -156,7 +156,7 @@ export default {
       author: { label: 'Author', help: 'Your name or your school\'s. Optional.' },
       languages: {
         label: 'Languages',
-        help: 'The languages players can choose, as short codes separated by commas: en English, es Spanish, fi Finnish, sr Serbian. A language you add starts as a copy of the default language, ready to translate.',
+        help: 'Tick the languages players can choose. A language you add starts as a copy of the default language, ready to translate. To untick the default language, choose another default below first.',
       },
       defaultLanguage: { label: 'Default language', help: 'The language the room opens in.' },
       'timer.durationMs': { label: 'Time limit (minutes)', help: 'How long players have to escape.' },

@@ -3,7 +3,8 @@ import { schema, files, fileById, isParallel, get, set, visibleFields, setActive
 import { emptyProject, saveProject, loadProject, download } from './lib/project.js';
 import { loadTemplate, loadLocaleScaffold, hasTemplate } from './lib/template.js';
 import { loadSchema, roomById } from './lib/rooms.js';
-import { seedLanguages, languagesNeedingSeed } from './lib/languages.js';
+import { seedLanguages, languagesNeedingSeed, languageName } from './lib/languages.js';
+import LanguagePicker from './components/LanguagePicker.jsx';
 import RoomPicker from './components/RoomPicker.jsx';
 import { exportRoom } from './lib/exportRoom.js';
 import { validate } from './lib/validate.js';
@@ -17,10 +18,6 @@ import { applyCopy } from './lib/teacherCopy.js';
 import { isChanged, originalRowFinder, originalText } from './lib/original.js';
 import { saveDraft, loadDraft, discardDraft, whenSaved } from './lib/drafts.js';
 import { openPreview, updatePreviewContent, previewProblem } from './lib/preview.js';
-
-/** Language codes are what the schema stores; people read the names. */
-const LANGUAGE_NAMES = { en: 'English', es: 'Spanish', fi: 'Finnish', sr: 'Serbian' };
-const languageName = (code) => LANGUAGE_NAMES[code] ?? code;
 
 /** The "how this works" box at the top of a sidebar page, when the room has one. */
 function Intro({ itemKey }) {
@@ -504,7 +501,7 @@ const hasSubtree = (tree, root) => {
 };
 
 function Start({ onNew, onTemplate, onOpen, onContinue, busy, theme, onToggleTheme, room, onBack }) {
-  const [langs, setLangs] = useState('en, es');
+  const [langs, setLangs] = useState(() => room.languages.slice(0, 2));
   const [draft, setDraft] = useState(null);
   React.useEffect(() => { loadDraft(room.id).then(setDraft); }, [room.id]);
   const draftTitle = draft && (() => {
@@ -569,8 +566,9 @@ function Start({ onNew, onTemplate, onOpen, onContinue, busy, theme, onToggleThe
             No accounts, posts or puzzles: you write everything yourself. The game's buttons
             and screen text are included, because the game can't run without them.
           </p>
-          <label>Languages, as short codes (en, es, fi, sr) <input value={langs} onChange={(e) => setLangs(e.target.value)} /></label>
-          <button disabled={!!busy} onClick={() => onNew(langs.split(',').map((s) => s.trim()).filter(Boolean))}>
+          <p className="field-name">Languages</p>
+          <LanguagePicker value={langs} offered={room.languages} onChange={setLangs} />
+          <button disabled={!!busy} onClick={() => onNew(langs)}>
             Create empty room
           </button>
         </div>

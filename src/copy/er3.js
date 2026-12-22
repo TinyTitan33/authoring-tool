@@ -136,7 +136,7 @@ export default {
       author: { label: 'Author', help: 'Your name or your school\'s. Optional.' },
       languages: {
         label: 'Languages',
-        help: 'The languages players can choose, as short codes separated by commas: en English, es Spanish, fi Finnish, sr Serbian. A language you add starts as a copy of the default language, ready to translate.',
+        help: 'Tick the languages players can choose. A language you add starts as a copy of the default language, ready to translate. To untick the default language, choose another default below first.',
       },
       defaultLanguage: { label: 'Default language', help: 'The language the room opens in.' },
       'timer.durationMs': {

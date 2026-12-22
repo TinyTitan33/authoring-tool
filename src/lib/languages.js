@@ -12,6 +12,13 @@
  */
 import { files, isParallel } from './schema.js';
 
+/** Language codes are what the schema stores; people read the names. */
+const LANGUAGE_NAMES = { en: 'English', es: 'Spanish', fi: 'Finnish', sr: 'Serbian' };
+export const languageName = (code) => {
+  if (LANGUAGE_NAMES[code]) return LANGUAGE_NAMES[code];
+  try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code); } catch { return code; }
+};
+
 /** Languages in `next` that hold no content yet. */
 export function languagesNeedingSeed(content, next, previous) {
   const added = next.filter((l) => !previous.includes(l));

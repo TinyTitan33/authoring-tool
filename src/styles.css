@@ -672,3 +672,16 @@ details.advanced[open] > summary { margin-bottom: .6rem; }
 .draft-card p { margin: 0; color: var(--muted); font-size: .9rem; line-height: 1.5; max-width: 40rem; }
 .draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
 @media (max-width: 640px) { .save-state { display: none; } }
+
+/* Languages as checkboxes: Room settings and the Start blank card. */
+.language-picker { margin-bottom: .9rem; }
+.language-options { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+.language-picker label.inline {
+  display: inline-flex; margin: 0; padding: .3rem 0; font-size: .95rem; font-weight: 400; color: var(--ink);
+}
+.language-picker label.inline input { width: auto; margin: 0; }
+.language-other { margin-top: .5rem; font-size: .85rem; color: var(--muted); }
+.language-other summary { cursor: pointer; }
+.language-add { display: flex; gap: .5rem; margin-top: .5rem; }
+.language-add input { flex: 1; min-width: 0; }
+.field-name { margin: 0 0 .35rem; font-size: .9rem; font-weight: 600; color: var(--ink); }
